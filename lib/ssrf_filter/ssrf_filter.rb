@@ -225,7 +225,8 @@ class SsrfFilter
 
     public_addresses.shuffle.each do |ip_address|
       connected = false
-      return fetch_once(uri.dup, ip_address.to_s, verb, options, -> { connected = true }, &block)
+      on_connect = proc { connected = true }
+      return fetch_once(uri.dup, ip_address.to_s, verb, options, on_connect, &block)
     rescue *CONNECTION_ERRORS => e
       # Once the session is open, the server may already have received the request.
       raise if connected
