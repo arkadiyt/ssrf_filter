@@ -211,6 +211,46 @@ describe SsrfFilter do
   end
 
   describe 'fetch_with_fallback' do
+    it 'tries another address when a connection is refused before sending a POST' do
+      resolver = proc { [public_ipv6, public_ipv4] }
+      attempted = []
+      allow(Net::HTTP).to receive(:start).and_wrap_original do |orig, *args, &blk|
+        attempted << args.last[:ipaddr]
+        raise Errno::ECONNREFUSED if attempted.length == 1
+
+        orig.call(*args, &blk)
+      end
+      stub_request(:post, 'https://www.example.com/').to_return(status: 200)
+
+      response = described_class.post('https://www.example.com/', resolver: resolver)
+
+      expect(response.code).to eq('200')
+      expect(attempted).to contain_exactly(public_ipv6.to_s, public_ipv4.to_s)
+      expect(a_request(:post, 'https://www.example.com/')).to have_been_made.once
+    end
+
+    it 'does not replay a POST when the socket times out during the request' do
+      resolver = proc { [public_ipv6, public_ipv4] }
+      stub_request(:post, 'https://www.example.com/').to_raise(Errno::ETIMEDOUT)
+
+      expect do
+        described_class.post('https://www.example.com/', resolver: resolver)
+      end.to raise_error(Errno::ETIMEDOUT)
+
+      expect(a_request(:post, 'https://www.example.com/')).to have_been_made.once
+    end
+
+    it 'does not restart a response after yielding it to the caller' do
+      resolver = proc { [public_ipv6, public_ipv4] }
+      stub_request(:get, 'https://www.example.com/').to_return(status: 200)
+
+      expect do
+        described_class.get('https://www.example.com/', resolver: resolver) { raise Errno::ETIMEDOUT }
+      end.to raise_error(Errno::ETIMEDOUT)
+
+      expect(a_request(:get, 'https://www.example.com/')).to have_been_made.once
+    end
+
     it 'falls back to the next public address when a connection cannot be established' do
       addresses = [public_ipv6, public_ipv4]
       allow(addresses).to receive(:shuffle).and_return(addresses)
